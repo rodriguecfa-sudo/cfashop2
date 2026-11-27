@@ -1,19 +1,8 @@
 <?php
-session_start();
+require_once __DIR__ . '/config.php';
 
-// Si une langue est passée en paramètre, on la stocke en session
-if (isset($_GET['lang'])) {
-    $langues_autorisees = ['fr', 'en'];
-    if (in_array($_GET['lang'], $langues_autorisees)) {
-        $_SESSION['lang'] = $_GET['lang'];
-    }
+if (isset($_GET['lang']) && in_array($_GET['lang'], ['fr', 'en'], true)) {
+    $_SESSION['lang'] = $_GET['lang'];
 }
-
-// Redirection vers la page précédente, ou vers l'accueil par défaut
-if (isset($_SERVER['HTTP_REFERER'])) {
-    header("Location: " . $_SERVER['HTTP_REFERER']);
-} else {
-    header("Location: acceuilcfa.php");
-}
-exit();
-?>
+header('Location: ' . url_retour());   // uniquement vers une page de ce site
+exit;

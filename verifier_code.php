@@ -1,119 +1,60 @@
 <?php
-ob_start();
-session_start();
+require_once __DIR__ . '/config.php';
 
-if (!isset($_SESSION['validation_client_id'])) {
-    header("Location: connexion.php");
-    exit();
-}
+if (!isset($_SESSION['validation_client_id'])) { header('Location: connexion.php'); exit; }
+$client_id = (int)$_SESSION['validation_client_id'];
+$erreur = '';
+$info   = !empty($_SESSION['code_envoye']);
 
-$host = 'localhost';
-$db   = 'cfashop';
-$user = 'root';
-$pass = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['verifier_code'])) {
+    csrf_check();
+    $code = trim($_POST['code_otp'] ?? '');
 
-$message = "";
-$message_type = "";
+    if (limite_atteinte('otp', 5, 900)) {
+        $erreur = tr('err_code_essais');
+    } else {
+        limite_noter('otp');
+        $st = $db->prepare('SELECT email, reset_token, reset_expires_at, reset_tentatives FROM clients WHERE id = ?');
+        $st->execute([$client_id]);
+        $client = $st->fetch();
 
-try {
-    $pdo = new PDO("mysql:host=$host;dbname=$db;charset=utf8", $user, $pass);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch (PDOException $e) {
-    die("Erreur de connexion : " . $e->getMessage());
-}
+        $valide = $client && $client['reset_token'] && strtotime($client['reset_expires_at']) > time();
 
-if (isset($_SESSION['success_flash'])) {
-    $message = $_SESSION['success_flash'];
-    $message_type = "success";
-    unset($_SESSION['success_flash']); // Consommer le message flash
-}
-
-if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['verifier_code'])) {
-    $code_saisi = trim($_POST['code_otp']);
-    $client_id = $_SESSION['validation_client_id'];
-
-    if (!empty($code_saisi)) {
-        $stmt = $pdo->prepare("SELECT id, reset_token, reset_expires_at FROM clients WHERE id = ?");
-        $stmt->execute([$client_id]);
-        $client = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        if ($client) {
-            $now = date('Y-m-d H:i:s');
-            
-            // Comparaison du code et de la date d'expiration
-            if ($client['reset_token'] === $code_saisi && $client['reset_expires_at'] > $now) {
-                $_SESSION['autorise_reinitialisation'] = true;
-                header("Location: reinitialiser_mdp.php");
-                exit();
-            } else if ($client['reset_expires_at'] <= $now) {
-                $message = "Ce code de vérification a expiré (validité de 15 min). Veuillez refaire une demande.";
-                $message_type = "danger";
-            } else {
-                $message = "Code de vérification incorrect. Veuillez réessayer.";
-                $message_type = "danger";
+        if ($valide && (int)$client['reset_tentatives'] >= 5) {
+            // Limite par compte (impossible à contourner en changeant de session) : on désactive le code
+            $db->prepare('UPDATE clients SET reset_token = NULL, reset_expires_at = NULL, reset_tentatives = 0 WHERE id = ?')->execute([$client_id]);
+            $erreur = tr('err_code_essais');
+        } elseif ($valide && preg_match('/^[0-9]{6}$/', $code) && hash_equals($client['reset_token'], hash('sha256', $code))) {
+            $db->prepare('UPDATE clients SET reset_token = NULL, reset_expires_at = NULL, reset_tentatives = 0 WHERE id = ?')->execute([$client_id]);
+            session_regenerate_id(true);
+            $_SESSION['recup_email'] = $client['email'];
+            unset($_SESSION['validation_client_id'], $_SESSION['code_envoye'], $_SESSION['lim']['otp']);
+            header('Location: modifier_mdp.php');
+            exit;
+        } else {
+            if ($valide) {
+                $db->prepare('UPDATE clients SET reset_tentatives = reset_tentatives + 1 WHERE id = ?')->execute([$client_id]);
             }
+            $erreur = tr('err_code');          // même message : code faux, expiré ou compte inexistant
         }
     }
 }
+
+$page_title = 'page_verif';
+$sous_titre = 'verif_titre';
+$col        = 'col-lg-4';
+require __DIR__ . '/includes/auth_head.php';
 ?>
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vérification du code | CFA SHOP</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body { 
-            background-image: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url('R.JPG');
-            background-size: cover; background-position: center; background-attachment: fixed; min-height: 100vh;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-        }
-        .login-card { border-radius: 0; border: none; box-shadow: 0 15px 35px rgba(0,0,0,0.05); }
-        .btn-black { background-color: #000; color: #fff; border-radius: 0; padding: 12px; font-weight: bold; border: none; }
-        .btn-black:hover { background-color: #333; color: #fff; }
-        .form-control { border-radius: 0; padding: 12px; border: 1px solid #eee; text-align: center; font-size: 20px; letter-spacing: 4px; font-weight: bold; }
-        .form-control:focus { border-color: #000; box-shadow: none; }
-    </style>
-</head>
-<body>
+                <?php if ($info && !$erreur): ?><div class="alert alert-info small mt-3" role="alert"><?= t('code_envoye_info') ?></div><?php endif; ?>
+                <?php if ($erreur): ?><div class="alert alert-danger small text-center mt-3" role="alert"><?= e($erreur) ?></div><?php endif; ?>
 
-<div class="container py-5 mt-md-5">
-    <div class="row justify-content-center">
-        <div class="col-12 col-md-6 col-lg-4">
-            <div class="card login-card bg-white p-4 p-md-5">
-                
-                <div class="text-center mb-4">
-                    <h2 class="fw-bold tracking-tighter mb-1">CFA SHOP</h2> 
-                    <p class="text-muted small text-uppercase">Vérification de sécurité</p>
-                </div>
-
-                <?php if (!empty($message)): ?>
-                    <div class="alert alert-<?= $message_type; ?> alert-dismissible fade show text-center" role="alert">
-                        <?= $message; ?>
-                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                    </div>
-                <?php endif; ?>
-
-                <form method="POST" action="">
+                <form method="post" action="" class="mt-3">
+                    <?= csrf_field() ?>
                     <div class="mb-4">
-                        <label class="form-label small fw-bold text-uppercase d-block text-center">Entrez votre code à 6 chiffres</label>
-                        <input type="text" name="code_otp" class="form-control" placeholder="000000" maxlength="6" required autocomplete="off">
+                        <input type="text" name="code_otp" class="form-control text-center fs-3" style="letter-spacing:5px" placeholder="000000"
+                               maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required>
                     </div>
-
-                    <div class="d-grid mt-4">
-                        <button type="submit" name="verifier_code" class="btn btn-black rounded-5 text-uppercase">Valider le code</button>
-                    </div>
+                    <div class="d-grid"><button type="submit" name="verifier_code" class="btn btn-black rounded-5 text-uppercase"><?= t('verifier_code') ?></button></div>
                 </form>
-
-                <div class="text-center mt-4">
-                    <a href="connexion.php" class="text-muted small text-decoration-none"><i class="fas fa-arrow-left"></i> Retour à la page de connexion</a>
-                </div>
-
-            </div>
-        </div>
-    </div>
-</div>
-
-</body>
-</html>
+                <div class="text-center mt-4"><a href="connexion.php" class="small text-muted text-decoration-none"><?= t('retour_connexion') ?></a></div>
+<?php require __DIR__ . '/includes/auth_foot.php';

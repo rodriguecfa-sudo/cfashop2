@@ -1,36 +1,29 @@
 <?php
-session_start();
+require_once __DIR__ . '/config.php';
+require_login();
 
-// SÉCURITÉ : Le client doit être connecté
-if (!isset($_SESSION['client_id'])) {
-    header("Location: connexion.php");
-    exit();
-}
-
-if (isset($_GET['id'])) {
-    $id_commande = intval($_GET['id']);
-    $client_id = $_SESSION['client_id']; // ID du client en session
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_check();
+    $id = (int)($_POST['id'] ?? 0);
 
     try {
-        $db = new PDO('mysql:host=localhost;dbname=cfashop;charset=utf8', 'root', '');
-        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-
-        // On vérifie que la commande existe, qu'elle appartient au client,
-        // et qu'elle est encore "En attente" (on ne peut pas annuler une commande déjà livrée)
-        $req = $db->prepare('SELECT * FROM commandes WHERE id = ? AND statut = "En attente"');
-        $req->execute([$id_commande]);
-        $commande = $req->fetch();
-
-        if ($commande) {
-            // Mise à jour du statut en "Annulée"
-            $update = $db->prepare('UPDATE commandes SET statut = "Annulée" WHERE id = ?');
-            $update->execute([$id_commande]);
+        $db->beginTransaction();
+        // La commande doit appartenir au client connecté ET être encore « En attente »
+        $st = $db->prepare('UPDATE commandes SET statut = "Annulée" WHERE id = ? AND client_id = ? AND statut = "En attente"');
+        $st->execute([$id, $_SESSION['client_id']]);
+        if ($st->rowCount() === 1) {
+            restocker_commande($db, $id);            // les articles reviennent en stock
+            $db->commit();
+            flash('ok', tr('flash_annulee'));
+        } else {
+            $db->rollBack();
+            flash('err', tr('flash_non_annulable'));
         }
-    } catch (Exception $e) {
-        die('Erreur : ' . $e->getMessage());
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) { $db->rollBack(); }
+        error_log('CFASHOP annulation : ' . $e->getMessage());
+        flash('err', tr('flash_non_annulable'));
     }
 }
-
-// Redirection vers l'historique des commandes du client
-header("Location: mes_commandes.php");
-exit();
+header('Location: mes_commandes.php');
+exit;

@@ -1,30 +1,25 @@
 <?php
-session_start();
+require_once __DIR__ . '/config.php';
+require_login();
 
-// SÉCURITÉ
-if (!isset($_SESSION['client_id'])) {
-    header("Location: connexion.php");
-    exit();
-}
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_check();
+    $vid    = (int)($_POST['id'] ?? 0);                 // identifiant de la variante (taille / couleur)
+    $action = $_POST['action'] ?? '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['id'], $_POST['action'])) {
-    $id = intval($_POST['id']);
-    $action = $_POST['action'];
-
-    if (isset($_SESSION['panier'][$id])) {
+    if (isset($_SESSION['cart'][$vid])) {
+        $q = (int)$_SESSION['cart'][$vid]['quantite'];
         if ($action === 'plus') {
-            $_SESSION['panier'][$id]['quantite']++;
-        } elseif ($action === 'moins') {
-            $_SESSION['panier'][$id]['quantite']--;
-            
-            // Si la quantité tombe à 0, on supprime carrément l'article du panier
-            if ($_SESSION['panier'][$id]['quantite'] <= 0) {
-                unset($_SESSION['panier'][$id]);
-            }
-        }
+            $st = $db->prepare('SELECT stock FROM article_variantes WHERE id = ?');
+            $st->execute([$vid]);
+            $stock = (int)$st->fetchColumn();
+            $q = min(MAX_QTE, $stock, $q + 1);
+        } elseif ($action === 'moins')     { $q--; }
+        elseif ($action === 'supprimer')   { $q = 0; }
+
+        if ($q <= 0) { unset($_SESSION['cart'][$vid]); }
+        else         { $_SESSION['cart'][$vid]['quantite'] = $q; }
     }
 }
-
-// Redirection instantanée vers le panier rafraîchi
-header("Location: panier.php");
-exit();
+header('Location: panier.php');
+exit;

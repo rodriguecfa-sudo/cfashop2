@@ -1,49 +1,39 @@
 <?php
-session_start();
+require_once __DIR__ . '/config.php';
+require_login();
 
-// SÉCURITÉ : Uniquement pour les membres connectés
-if (!isset($_SESSION['client_id'])) {
-    header("Location: connexion.php");
-    exit();
-}
+// L'ajout se fait uniquement en POST depuis la fiche article (taille / couleur choisies)
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_check();
+    $vid = (int)($_POST['variante_id'] ?? 0);
+    $qte = max(1, min(MAX_QTE, (int)($_POST['quantite'] ?? 1)));
 
-// Connexion BDD pour vérifier que l'article existe
-try {
-    $db = new PDO('mysql:host=localhost;dbname=cfashop;charset=utf8', 'root', '');
-} catch (Exception $e) {
-    die('Erreur : ' . $e->getMessage());
-}
+    $st = $db->prepare('SELECT v.id, v.taille, v.couleur, v.stock, a.id AS article_id, a.nom
+                        FROM article_variantes v JOIN articles a ON a.id = v.article_id WHERE v.id = ?');
+    $st->execute([$vid]);
+    $v = $st->fetch();
 
-if (isset($_GET['id'])) {
-    $id_article = intval($_GET['id']);
+    $retour = 'acceuilcfa.php';
+    if (!$v) {
+        flash('err', tr('variante_inv'));
+    } else {
+        $retour = 'produit.php?id=' . (int)$v['article_id'];
+        $nom    = $v['nom'] . ' ' . libelle_variante($v['taille'], $v['couleur']);
+        $stock  = (int)$v['stock'];
+        $deja   = (int)($_SESSION['cart'][$vid]['quantite'] ?? 0);
 
-    // Vérifier si l'article existe bien en BDD
-    $req = $db->prepare('SELECT * FROM articles WHERE id = ?');
-    $req->execute([$id_article]);
-    $article = $req->fetch();
-
-    if ($article) {
-        // Initialiser le panier s'il n'existe pas encore
-        if (!isset($_SESSION['panier'])) {
-            $_SESSION['panier'] = [];
-        }
-
-        // Si l'article est déjà dans le panier, on augmente la quantité
-        if (isset($_SESSION['panier'][$id_article])) {
-            $_SESSION['panier'][$id_article]['quantite']++;
+        if ($stock < 1) {
+            flash('err', tr('stock_insuffisant', trim($nom), 0));
         } else {
-            // Sinon, on l'ajoute avec une quantité de 1
-            $_SESSION['panier'][$id_article] = [
-                'nom' => $article['nom'],
-                'prix' => $article['prix'],
-                'image' => $article['image'],
-                'quantite' => 1
-            ];
+            $voulu = min(MAX_QTE, $deja + $qte);
+            $final = min($voulu, $stock);
+            $_SESSION['cart'][$vid] = ['quantite' => $final];
+            if ($final < $deja + $qte && $final === $stock) { flash('err', tr('ajoute_cap', $stock)); }
+            else                                            { flash('ok', tr('ajoute_ok')); }
         }
     }
+    header('Location: ' . $retour);
+    exit;
 }
-
-// Redirection vers la page précédente (ou l'index si non trouvée)
-$redirection = isset($_SERVER['HTTP_REFERER']) ? $_SERVER['HTTP_REFERER'] : 'index.php';
-header("Location: " . $redirection);
-exit();
+header('Location: acceuilcfa.php');
+exit;
